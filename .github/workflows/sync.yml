@@ -59,6 +59,17 @@ jobs:
           print(f"baked at: {i['generated']}")
           PY
 
+      # Last on purpose: whatever could be built has been committed above, but a run
+      # that failed to fetch pages must go red. Without this the window quietly
+      # shrank for weeks while every run reported success.
+      - name: Fail if pages could not be fetched
+        run: |
+          if [ -s build/failed.txt ]; then
+            echo "::error::$(grep -c '' build/failed.txt) pages failed -- see the sync step log"
+            head -20 build/failed.txt
+            exit 1
+          fi
+
   # Confirm the refreshed data actually reached the site.
   #
   # Cloudflare Pages deploys from this repository by itself, so there is nothing to
@@ -68,4 +79,6 @@ jobs:
   # until someone happened to load the app.
   verify:
     needs: sync
+    # still prove the deploy when sync went red only for fetch failures
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/verify-pages.yml

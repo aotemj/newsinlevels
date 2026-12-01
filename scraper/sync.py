@@ -25,15 +25,15 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nil  # noqa: E402
-from scrape import BUILD, RAW, fetch, log, load_state  # noqa: E402
+import scrape  # noqa: E402
+from scrape import (BUILD, RAW, fetch, log, load_state,  # noqa: E402
+                    product_sitemap_count, product_sitemap_url)
 
 ROOT = os.path.dirname(BUILD)
 DOCS = os.path.join(ROOT, "docs")
 DATA = os.path.join(DOCS, "data")
 STORE = os.path.join(DATA, "s")
 
-# sitemap chunks are numbered oldest -> newest; sitemap.xml is the oldest.
-NEWEST_CHUNK = 16
 # fetch this many extra stories so the quality gates can drop a few spam/manual
 # pages without shrinking the window the user asked for
 OVERFETCH = 15
@@ -44,12 +44,6 @@ CATEGORIES = ["news", "sport", "funny", "nature", "history",
 # --------------------------------------------------------------------------- #
 # 1. discover the newest stories
 # --------------------------------------------------------------------------- #
-def chunk_url(sm: str, index: int) -> str:
-    if index == 1:
-        return f"https://www.newsinlevels.com/{sm}.xml"
-    return f"https://www.newsinlevels.com/{sm}{index}.xml"
-
-
 def story_id_of(url: str) -> str:
     return re.sub(r"-level-\d/?$", "", url.rstrip("/").split("/products/")[-1])
 
@@ -68,8 +62,9 @@ def collect_newest(story_window: int) -> list[tuple[str, str]]:
     seen_urls: set[str] = set()
     seen_stories: list[str] = []
 
-    for idx in range(NEWEST_CHUNK, 0, -1):
-        url = chunk_url("products-sitemap", idx)
+    # sitemap chunks are numbered oldest -> newest; products-sitemap.xml is the oldest
+    for idx in range(product_sitemap_count(), 0, -1):
+        url = product_sitemap_url(idx)
         xml = fetch(url)
         if not xml:
             log(f"  !! could not fetch {url}")
@@ -359,6 +354,9 @@ def main():
     args = ap.parse_args()
 
     os.makedirs(RAW, exist_ok=True)
+    failed_txt = os.path.join(BUILD, "failed.txt")
+    if os.path.exists(failed_txt):            # never report a previous run's failures
+        os.remove(failed_txt)
     state = load_state()
 
     log(f"==> discovering newest {args.window} stories (+{OVERFETCH} headroom for filtering)")
@@ -376,7 +374,10 @@ def main():
         with ThreadPoolExecutor(max_workers=args.workers) as ex:
             for (u, lm), r in zip(todo, ex.map(lambda a: fetch_one(*a, state), todo)):
                 counts[r] += 1
-                if r == "fail":
+                # "empty" is a page listed in the sitemap that parsed to nothing: in
+                # practice a markup change on the site, which is exactly how every new
+                # story went missing in Nov 2026 while the runs stayed green
+                if r in ("fail", "empty"):
                     failed.append(u)
                 else:
                     state[u] = lm
@@ -437,10 +438,24 @@ def main():
                  if (r.get(1) or {}).get("date"))
     log(f"==> ok: {idx['count']} stories, newest {newest}")
 
+    # The data above is still published -- a stale list beats an empty one -- but a
+    # run that could not fetch pages must not look like a healthy one. The workflow
+    # turns a non-empty build/failed.txt into a failed run.
     if failed:
-        with open(os.path.join(BUILD, "failed.txt"), "w", encoding="utf-8") as fh:
+        with open(failed_txt, "w", encoding="utf-8") as fh:
             fh.write("\n".join(failed))
         log(f"==> {len(failed)} failures -> build/failed.txt")
+        gated = sum(1 for u in failed if u in scrape.GATED)
+        if gated:
+            log(f"::error::{gated} pages were answered with the site's human-verification "
+                "page (X-Nil-Gate)")
+        if counts["empty"]:
+            log(f"::error::{counts['empty']} pages fetched but parsed without a title or body (or without a known end-of-story marker) "
+                "-- has the site's markup changed? (nil.parse_page)")
+        if len(failed) - gated - counts["empty"] > 0:
+            log(f"::error::{len(failed) - gated - counts['empty']} pages could not be fetched")
+    if idx["count"] < args.window:
+        log(f"::warning::only {idx['count']} of {args.window} stories in the window")
 
 
 if __name__ == "__main__":

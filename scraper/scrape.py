@@ -28,11 +28,15 @@ BUILD = os.path.join(ROOT, "build")
 RAW = os.path.join(BUILD, "raw")
 STATE = os.path.join(BUILD, "state.json")
 
-SITEMAPS = ["https://www.newsinlevels.com/products-sitemap.xml"] + [
-    f"https://www.newsinlevels.com/products-sitemap{i}.xml" for i in range(2, 18)
-]
+SITEMAP_INDEX = "https://www.newsinlevels.com/sitemap_index.xml"
+# only used when the index itself cannot be read
+FALLBACK_SITEMAP_CHUNKS = 16
 
 _print_lock = threading.Lock()
+
+# URLs answered with the site's human-verification page ("X-Nil-Gate: challenge").
+# Retrying those is pointless, and they mean the run is blocked rather than flaky.
+GATED: set[str] = set()
 
 
 def log(*a):
@@ -55,6 +59,9 @@ def fetch(url: str, tries: int = 4, timeout: int = 45) -> str | None:
         except urllib.error.HTTPError as e:
             if e.code in (404, 410):
                 return None
+            if e.code == 403 and e.headers.get("X-Nil-Gate"):
+                GATED.add(url)
+                return None
             delay = min(delay * 2, 20) + random.random()
         except Exception:
             delay = min(delay * 2, 20) + random.random()
@@ -69,10 +76,31 @@ def load_state() -> dict:
     return {}
 
 
+def product_sitemap_count() -> int:
+    """How many products-sitemap chunks the site has right now.
+
+    The site appends a new chunk as it grows, so a hard-coded count silently
+    stops seeing new stories the day chunk N+1 appears.
+    """
+    xml = fetch(SITEMAP_INDEX)
+    nums = [int(n or 1) for n in re.findall(r"/products-sitemap(\d*)\.xml", xml or "")]
+    if not nums:
+        log(f"  !! could not read {SITEMAP_INDEX}, assuming {FALLBACK_SITEMAP_CHUNKS} chunks")
+        return FALLBACK_SITEMAP_CHUNKS
+    return max(nums)
+
+
+def product_sitemap_url(index: int) -> str:
+    if index == 1:
+        return "https://www.newsinlevels.com/products-sitemap.xml"
+    return f"https://www.newsinlevels.com/products-sitemap{index}.xml"
+
+
 def collect_urls() -> list[tuple[str, str]]:
     """Return [(url, lastmod)] from every product sitemap (newest first)."""
     out: list[tuple[str, str]] = []
-    for sm in SITEMAPS:
+    for i in range(1, product_sitemap_count() + 1):
+        sm = product_sitemap_url(i)
         xml = fetch(sm)
         if not xml:
             log("  !! could not fetch", sm)
@@ -139,7 +167,7 @@ def main():
     args = ap.parse_args()
 
     os.makedirs(RAW, exist_ok=True)
-    log(f"==> collecting URL list ({len(SITEMAPS)} sitemaps)")
+    log("==> collecting URL list")
     urls = collect_urls()
     log(f"==> {len(urls)} product URLs")
 
