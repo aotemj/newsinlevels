@@ -6,7 +6,9 @@ import re
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
-CUT_MARKERS = ("addthis_native_toolbox",)
+# the story body ends at the first of these; addthis until mid-Nov 2026, article-lower since.
+# With none of them found the block runs to the footer and picks up its paragraphs.
+CUT_MARKERS = ("addthis_native_toolbox", '<div class="article-lower"')
 # boilerplate paragraphs that are not part of the story
 DROP_PARA = re.compile(
     r"^\s*(?:You can watch|Watch the video|Difficult words:|Original video:|"
@@ -73,15 +75,18 @@ def parse_content_block(page_html: str):
     if not m:
         return ""
     body = page_html[m.end():]
-    cut = len(body)
-    for marker in CUT_MARKERS:
-        j = body.find(marker)
-        if j != -1:
-            cut = min(cut, j)
-    body = body[:cut]
-    # drop the trailing structural </div>s
-    body = re.sub(r"(?:\s*</div>\s*)+$", "", body)
-    return body.strip()
+    cuts = [j for j in (body.find(marker) for marker in CUT_MARKERS) if j != -1]
+    if not cuts:
+        # unknown markup: an empty block makes sync report the page instead of
+        # publishing the comments widget and the footer as story text
+        return ""
+    body = body[:min(cuts)]
+    # drop the trailing structural </div>s -- a loop, not (?:\s*</div>\s*)+$, which
+    # backtracks badly on a long block (~25 s per page once the cut marker vanished)
+    body = body.rstrip()
+    while body.endswith("</div>"):
+        body = body[: -len("</div>")].rstrip()
+    return body
 
 
 def parse_paragraphs(block_html: str):
@@ -146,9 +151,10 @@ def parse_page(url: str, page_html: str) -> dict:
     level = int(lvl_m.group(1)) if lvl_m else None
 
     title = None
-    m = re.search(r'<div class="article-title">\s*<h2>(.*?)</h2>', page_html, re.S)
+    # <h2> until mid-Nov 2026, <h1> since; accept both so old fixtures still parse
+    m = re.search(r'<div class="article-title">\s*<h([12])>(.*?)</h\1>', page_html, re.S)
     if m:
-        title = _clean(m.group(1))
+        title = _clean(m.group(2))
 
     img = None
     m = re.search(r'property="og:image"\s+content="([^"]+)"', page_html)
