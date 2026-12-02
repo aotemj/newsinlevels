@@ -29,8 +29,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      # --source feed: the site answers GitHub's runners with a human-verification
+      # page instead of the story, but not its RSS feed. Re-posted stories whose old
+      # recording is not in the SoundCloud feed go out as text first; a local run
+      # (`python scraper/sync.py`, which reads the pages) adds their audio.
       - name: Sync the rolling window
-        run: python scraper/sync.py --window ${{ github.event.inputs.window || 150 }}
+        run: python scraper/sync.py --source feed --window ${{ github.event.inputs.window || 150 }}
 
       - name: Commit
         run: |

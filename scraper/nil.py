@@ -214,6 +214,38 @@ def feed_stories(feed_xml: str):
     return out
 
 
+def norm_title(title: str) -> str:
+    """Key for matching an RSS title to a SoundCloud one ('X – level 2' in both)."""
+    t = html.unescape(title or "").replace("\u00a0", " ")
+    t = re.sub(r"\s*[-\u2013\u2014]\s*", " - ", t)
+    t = re.sub(r"[^\w\s-]", "", t)          # 'Is it safe to eat mold?' on the site, no '?' on SoundCloud
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def parse_feed_item(item: dict, audio, image) -> dict:
+    """The same per-level record parse_page builds, from one feed_stories() item.
+
+    The feed carries the full story text but neither the audio widget nor the
+    picture, so those come in from the SoundCloud podcast feed and the sitemap.
+    """
+    url = item["url"]
+    lvl_m = re.search(r"-level-(\d)/?$", url.rstrip("/"))
+    slug = url.rstrip("/").split("/products/")[-1]
+    date, paragraphs = parse_paragraphs(item["content"])
+    return {
+        "url": url,
+        "story_id": re.sub(r"-level-\d$", "", slug),
+        "level": int(lvl_m.group(1)) if lvl_m else None,
+        "title": _clean(item["title"]) or None,
+        "date": date,
+        "image": image,
+        "paragraphs": paragraphs,
+        "words": parse_words(item["content"]),
+        "audio": audio,
+        "video": None,          # not in the feed, and the app does not use it
+    }
+
+
 def sc_feed_url(track: str) -> str:
     """SoundCloud's permanent podcast mp3 URL for a public track."""
     return f"https://feeds.soundcloud.com/stream/{track}-newsinlevels-x.mp3"

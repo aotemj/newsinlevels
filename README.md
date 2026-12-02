@@ -385,7 +385,16 @@ degraded path stays testable after you deploy.
 python scraper/sync.py --window 150      # refresh
 python scraper/sync.py --window 60       # a smaller window, e.g. for a slower phone
 python scraper/sync.py --no-categories   # skip the topic crawl
+python scraper/sync.py --source feed     # text from the RSS feed instead of the pages
 ```
+
+The daily CI run uses `--source feed`: since mid-November 2026 the site answers
+GitHub's runners with a human-verification page instead of a story, but not its
+RSS feed. The feed has the full text of every level; audio is matched by title in
+the SoundCloud podcast feed. About one story in five is an old one re-posted with
+an old recording that is no longer in that feed, so it goes out as text first and
+the run logs a warning. Running the default (`--source pages`) from your own
+machine fills those in.
 
 ### Layout note — one trap worth not re-introducing
 
